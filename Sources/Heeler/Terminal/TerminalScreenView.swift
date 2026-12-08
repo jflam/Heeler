@@ -3160,6 +3160,7 @@ extension HeelerTerminalView: TerminalSurfaceOpenURLDelegate,
     /// tap-to-cell mapping and touch-scroll row heights don't fall back to the
     /// 8×16 default.
     func terminalDidResize(_ size: TerminalGridMetrics) {
+        scrollbarState = nil
         resetSmoothScroll()
         terminalGridSize = (Int(size.columns), Int(size.rows))
         hasTerminalGridMetrics = true
