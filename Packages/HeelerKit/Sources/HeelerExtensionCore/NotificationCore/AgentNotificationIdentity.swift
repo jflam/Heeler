@@ -107,7 +107,7 @@ package enum AgentNotificationDetail {
 package struct AgentNotificationDetailPreferences: @unchecked Sendable {
     /// The shared app group (the same id as
     /// `NotificationKeyStore.sharedAccessGroup`).
-    package static let appGroup = "group.dev.bybee.heeler.shared"
+    package static let appGroup = "group.com.jflam.heeler.shared"
 
     private let defaults: UserDefaults?
 

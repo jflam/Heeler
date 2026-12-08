@@ -1,6 +1,6 @@
 name: Heeler
 options:
-  bundleIdPrefix: dev.bybee
+  bundleIdPrefix: com.jflam
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -16,7 +16,7 @@ settings:
     # String Catalog at build time, so `Localizable.xcstrings` keeps its key
     # list current as code changes (String Catalog auto-extraction).
     SWIFT_EMIT_LOC_STRINGS: "YES"
-    DEVELOPMENT_TEAM: 9VM4RM39R3
+    DEVELOPMENT_TEAM: M52ASUK669
     CODE_SIGN_STYLE: Automatic
   configs:
     Release:
@@ -120,11 +120,11 @@ targets:
         # Shared with the Notification Service Extension; doubles as the
         # Keychain access group holding the Notification Keys.
         com.apple.security.application-groups:
-          - group.dev.bybee.heeler.shared
+          - group.com.jflam.heeler.shared
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: dev.bybee.heeler
+        PRODUCT_BUNDLE_IDENTIFIER: com.jflam.heeler
         # Home-screen name; the App Store listing is "Heeler for herdr".
         INFOPLIST_KEY_CFBundleDisplayName: Heeler
         MARKETING_VERSION: "0.1.18"
@@ -198,7 +198,7 @@ targets:
       path: Sources/HeelerNotificationService/HeelerNotificationService.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.dev.bybee.heeler.shared
+          - group.com.jflam.heeler.shared
     info:
       path: Sources/HeelerNotificationService/Info.plist
       properties:
@@ -216,7 +216,7 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.bybee.heeler.NotificationService
+        PRODUCT_BUNDLE_IDENTIFIER: com.jflam.heeler.NotificationService
         MARKETING_VERSION: "0.1.18"
         CURRENT_PROJECT_VERSION: "43"
         # Match the containing app's iPhone and iPad device family.
@@ -241,7 +241,7 @@ targets:
       path: Sources/HeelerWidgets/HeelerWidgets.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.dev.bybee.heeler.shared
+          - group.com.jflam.heeler.shared
     info:
       path: Sources/HeelerWidgets/Info.plist
       properties:
@@ -258,7 +258,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.bybee.heeler.Widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.jflam.heeler.Widgets
         MARKETING_VERSION: "0.1.18"
         CURRENT_PROJECT_VERSION: "43"
         # Match the containing app's iPhone and iPad device family.
@@ -349,7 +349,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: dev.bybee.heeler.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.jflam.heeler.tests
         SWIFT_EMIT_LOC_STRINGS: "NO"
         ENABLE_TESTABILITY: NO
     dependencies:
@@ -380,7 +380,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: dev.bybee.heeler.live-tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.jflam.heeler.live-tests
         SWIFT_EMIT_LOC_STRINGS: "NO"
         ENABLE_TESTABILITY: NO
     dependencies:
