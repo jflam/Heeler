@@ -11,7 +11,7 @@ struct ConsoleHostSectionHeaderView: View {
         Button(action: onToggle) {
             HStack(spacing: 8) {
                 HostStatusGlyph(tone: presentation.readiness.tone)
-                Text(presentation.hostName)
+                Text(AgentHostDisplayLabel.compact(presentation.hostName))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(presentation.readiness.nameEmphasis.color)
                     .lineLimit(1)
@@ -184,6 +184,7 @@ struct ConsoleAgentRowKey: Equatable, Sendable {
     let isShownInWindow: Bool
     let renamesTitle: Bool
     let offers: ConsoleAgentRowOffers
+    var showsHost: Bool = true
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.pass == rhs.pass
@@ -196,6 +197,7 @@ struct ConsoleAgentRowKey: Equatable, Sendable {
             && lhs.isShownInWindow == rhs.isShownInWindow
             && lhs.renamesTitle == rhs.renamesTitle
             && lhs.offers == rhs.offers
+            && lhs.showsHost == rhs.showsHost
     }
 
     static func makeForTesting(

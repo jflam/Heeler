@@ -146,7 +146,8 @@ extension ConsoleView {
 
     func makeAgentRowKeys(
         for agents: [ConsoleAgent], pass: Int,
-        qualifiers: [ConsoleAgent.ID: String], saved: [ConsoleAgent.ID: HostReadiness]
+        qualifiers: [ConsoleAgent.ID: String], saved: [ConsoleAgent.ID: HostReadiness],
+        showsHost: Bool = true
     ) -> [ConsoleAgentRowKey] {
         let selection = selectedItem.wrappedValue
         let shownAgentID = notificationRouter.path.last
@@ -170,8 +171,9 @@ extension ConsoleView {
                 capabilities.renamesConversationTitles
                 && ChatProgram(rawValue: agent.agent.kind).map(AgentTitleNaming.supportsRename) == true
             let savedEntry = saved[agent.id]
+            let hiddenTokens: Set<AgentRowToken> = showsHost ? [] : [.host]
             let presentation = AgentCardPresentation(
-                agent: agent, layout: layout, hiding: [], leadsWithMark: true)
+                agent: agent, layout: layout, hiding: hiddenTokens, leadsWithMark: true)
             let display = makeAgentRowDisplay(agent, presentation: presentation)
             return ConsoleAgentRowKey(
                 pass: pass,
@@ -184,7 +186,8 @@ extension ConsoleView {
                 isSelected: selection == .agent(agent.id),
                 isShownInWindow: shownAgentID == agent.id,
                 renamesTitle: renamesTitle,
-                offers: offers)
+                offers: offers,
+                showsHost: showsHost)
         }
     }
 
@@ -596,7 +599,8 @@ extension ConsoleView {
                     if !section.isCollapsed && !opensDetail {
                         let keys = makeAgentRowKeys(
                             for: section.agents, pass: pass,
-                            qualifiers: qualifiers, saved: saved)
+                            qualifiers: qualifiers, saved: saved,
+                            showsHost: false)
                         ForEach(keys, id: \.agent.id) { @Sendable key in
                             KeyedContent(key: key) {
                                 agentRow(key)
@@ -638,6 +642,8 @@ extension ConsoleView {
                 changes: console.rowChanges.store(for: key.agent),
                 qualifier: key.qualifier,
                 saved: key.saved,
+                hiddenTokens: key.showsHost ? [] : [.host],
+                showsHost: key.showsHost,
                 precomputedPresentation: key.display.presentation)
         } preview: {
             AgentCardView(
@@ -646,6 +652,8 @@ extension ConsoleView {
                 isPinned: key.isPinned,
                 qualifier: key.qualifier,
                 saved: key.saved,
+                hiddenTokens: key.showsHost ? [] : [.host],
+                showsHost: key.showsHost,
                 precomputedPresentation: key.display.presentation)
         }
         .listRowSeparator(.hidden)
