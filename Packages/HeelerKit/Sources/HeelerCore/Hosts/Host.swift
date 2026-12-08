@@ -678,6 +678,53 @@ package struct Host: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Compact display label for an un-nicknamed Host on tight list rows.
+///
+/// Custom names (such as "Studio Mac") are returned untouched. Raw fallback
+/// `user@address` identifiers strip the leading `user@` and verbose MagicDNS
+/// (`.ts.net`) or Bonjour (`.local`) suffixes so rows show `johns-mac-mini`
+/// instead of `jflam@johns-mac-mini.taila5abb.ts.net`.
+package enum AgentHostDisplayLabel {
+    package static func compact(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return raw }
+
+        // Preserve any trailing ` · <serverLabel>` suffix appended by `Host.displayName`.
+        let separator = " · "
+        if let range = trimmed.range(of: separator) {
+            let head = String(trimmed[..<range.lowerBound])
+            let tail = String(trimmed[range.upperBound...])
+            return "\(compactMachine(head))\(separator)\(tail)"
+        }
+        return compactMachine(trimmed)
+    }
+
+    private static func compactMachine(_ value: String) -> String {
+        // Custom display names with spaces stay untouched.
+        guard !value.contains(where: \.isWhitespace) else { return value }
+
+        let hostPart: String
+        if let atIndex = value.firstIndex(of: "@") {
+            let afterAt = value[value.index(after: atIndex)...]
+            guard !afterAt.isEmpty else { return value }
+            hostPart = String(afterAt)
+        } else {
+            hostPart = value
+        }
+
+        let lowered = hostPart.lowercased()
+        if lowered.hasSuffix(".ts.net"), let dot = hostPart.firstIndex(of: ".") {
+            let short = hostPart[..<dot]
+            if !short.isEmpty { return String(short) }
+        }
+        if lowered.hasSuffix(".local") {
+            let short = hostPart.dropLast(".local".count)
+            if !short.isEmpty { return String(short) }
+        }
+        return hostPart
+    }
+}
+
 /// A herdr instance a Host runs outside the user's own config home, such as
 /// one bundled inside a desktop app with its own `XDG_CONFIG_HOME`. Carried
 /// by a Pairing Code v2 (`plugin/README.md`, ADR 0023). Both paths are
