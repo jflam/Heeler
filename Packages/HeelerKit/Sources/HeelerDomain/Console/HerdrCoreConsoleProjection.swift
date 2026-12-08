@@ -1139,7 +1139,8 @@ package final class HerdrCoreConsoleProjection: ConsoleHostProjection {
             ?? Agent(
                 terminalID: record.address, kind: kind, title: "", status: .unknown,
                 workspaceID: HerdrCoreOrganization.workspaceID(
-                    of: record, firstSeenDirectories: memory.firstSeenDirectories(for: host.id)),
+                    of: record, firstSeenDirectories: memory.firstSeenDirectories(for: host.id),
+                    document: document),
                 tabID: "tab-\(record.address)", paneID: record.address, cwd: record.cwd, revision: 0,
                 name: HerdrCoreOrganization.agentName(of: record, kind: kind) ?? record.name)
     }
@@ -1176,7 +1177,8 @@ package final class HerdrCoreConsoleProjection: ConsoleHostProjection {
         guard HerdrCoreOrganization.desktopSpace(ofWorkspace: workspaceID) == nil,
             let key = HerdrCoreOrganization.keyDirectory(
                 ofWorkspace: workspaceID, terminals: records,
-                firstSeenDirectories: memory.firstSeenDirectories(for: host.id)),
+                firstSeenDirectories: memory.firstSeenDirectories(for: host.id),
+                document: document),
             !key.isEmpty
         else { return asked }
         return key
@@ -1201,7 +1203,8 @@ package final class HerdrCoreConsoleProjection: ConsoleHostProjection {
         guard
             let key = HerdrCoreOrganization.keyDirectory(
                 ofWorkspace: workspaceID, terminals: records,
-                firstSeenDirectories: memory.firstSeenDirectories(for: host.id))
+                firstSeenDirectories: memory.firstSeenDirectories(for: host.id),
+                document: document)
         else {
             throw TransportError.hostFeatureUnavailable(
                 feature: String(localized: "This Workspace has no Terminals left"))
@@ -1621,7 +1624,8 @@ package final class HerdrCoreConsoleProjection: ConsoleHostProjection {
         let workspaceID =
             agentsByPane[paneID]?.agent.workspaceID
             ?? HerdrCoreOrganization.workspaceID(
-                of: record, firstSeenDirectories: memory.firstSeenDirectories(for: host.id))
+                of: record, firstSeenDirectories: memory.firstSeenDirectories(for: host.id),
+                document: document)
         let tabID =
             agentsByPane[paneID]?.agent.tabID
             ?? terminalsByPane[paneID]?.tabID

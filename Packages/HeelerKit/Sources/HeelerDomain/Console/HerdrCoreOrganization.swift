@@ -65,11 +65,12 @@ package enum HerdrCoreOrganization {
         let shown = terminals.filter { !$0.hasFinished }
         let shownByAddress = Dictionary(shown.map { ($0.address, $0) }) { first, _ in first }
 
-        let spaces = plannedSpaces(shown: shown, document: document)
+        let documentPlacements = documentPlacementIndex(document)
+        let spaces = plannedSpaces(shown: shown, document: document, documentPlacements: documentPlacements)
         var derived: [PlannedWorkspace] = []
         var children: [String: [HerdrCoreTerminalRecord]] = [:]
-        for record in shown where desktopLabel("herdr.space", of: record) == nil {
-            let host = placementHost(of: record, shown: shownByAddress)
+        for record in shown where desktopPlacement(of: record, documentPlacements: documentPlacements) == nil {
+            let host = placementHost(of: record, shown: shownByAddress, documentPlacements: documentPlacements)
             if host.address != record.address {
                 children[host.address, default: []].append(record)
             } else {
@@ -151,18 +152,60 @@ package enum HerdrCoreOrganization {
     // MARK: Placing one Terminal
 
     /// The Terminal whose Tab this one's Pane belongs in: itself, unless it has
-    /// no `herdr.*` label and something shown started it. A chain that loops
-    /// places the Terminal on its own.
+    /// no `herdr.*` label (and is not placed in the desktop document) and
+    /// something shown started it. A chain that loops places the Terminal on its own.
     private static func placementHost(
-        of record: HerdrCoreTerminalRecord, shown: [String: HerdrCoreTerminalRecord]
+        of record: HerdrCoreTerminalRecord,
+        shown: [String: HerdrCoreTerminalRecord],
+        documentPlacements: [String: DesktopPlacement]
     ) -> HerdrCoreTerminalRecord {
         var current = record
         var seen: Set<String> = [record.address]
-        while !hasDesktopLabel(current), let address = current.parent, let parent = shown[address] {
+        while !hasDesktopPlacement(current, documentPlacements: documentPlacements),
+            let address = current.parent, let parent = shown[address]
+        {
             guard seen.insert(address).inserted else { return record }
             current = parent
         }
         return current
+    }
+
+    private struct DesktopPlacement {
+        let space: String
+        let tab: String?
+    }
+
+    private static func documentPlacementIndex(
+        _ document: HerdrCoreDesktopDocument?
+    ) -> [String: DesktopPlacement] {
+        guard let document else { return [:] }
+        var index: [String: DesktopPlacement] = [:]
+        for space in document.spaces where !space.id.isEmpty {
+            for tab in space.tabs {
+                let tabID = tab.id.isEmpty ? nil : tab.id
+                for address in tab.terminals where !address.isEmpty && index[address] == nil {
+                    index[address] = DesktopPlacement(space: space.id, tab: tabID)
+                }
+            }
+        }
+        return index
+    }
+
+    private static func desktopPlacement(
+        of record: HerdrCoreTerminalRecord,
+        documentPlacements: [String: DesktopPlacement]
+    ) -> DesktopPlacement? {
+        if let space = desktopLabel("herdr.space", of: record) {
+            return DesktopPlacement(space: space, tab: desktopLabel("herdr.tab", of: record))
+        }
+        return documentPlacements[record.address]
+    }
+
+    private static func hasDesktopPlacement(
+        _ record: HerdrCoreTerminalRecord,
+        documentPlacements: [String: DesktopPlacement]
+    ) -> Bool {
+        hasDesktopLabel(record) || documentPlacements[record.address] != nil
     }
 
     private static func hasDesktopLabel(_ record: HerdrCoreTerminalRecord) -> Bool {
@@ -176,14 +219,17 @@ package enum HerdrCoreOrganization {
     }
 
     /// The document's spaces in its order, then those only labels name, each
-    /// holding the shown Terminals labeled into it.
+    /// holding the shown Terminals placed into it by `herdr.space` label or
+    /// by the desktop document's tab tree.
     private static func plannedSpaces(
-        shown: [HerdrCoreTerminalRecord], document: HerdrCoreDesktopDocument?
+        shown: [HerdrCoreTerminalRecord],
+        document: HerdrCoreDesktopDocument?,
+        documentPlacements: [String: DesktopPlacement]
     ) -> [PlannedWorkspace] {
         var spaces = (document?.spaces ?? []).map(plannedSpace)
         for record in shown {
-            if let space = desktopLabel("herdr.space", of: record) {
-                place(record, inSpace: space, spaces: &spaces)
+            if let placement = desktopPlacement(of: record, documentPlacements: documentPlacements) {
+                place(record, inSpace: placement.space, tab: placement.tab, spaces: &spaces)
             }
         }
         return spaces
@@ -210,7 +256,7 @@ package enum HerdrCoreOrganization {
     /// A space or Tab the document does not list yet goes after those it does,
     /// unnamed, as the desktop app adopts one. No Tab label makes a Tab of its own.
     private static func place(
-        _ record: HerdrCoreTerminalRecord, inSpace space: String,
+        _ record: HerdrCoreTerminalRecord, inSpace space: String, tab: String?,
         spaces: inout [PlannedWorkspace]
     ) {
         let workspaceID = spaceWorkspaceID(space)
@@ -222,7 +268,7 @@ package enum HerdrCoreOrganization {
                 return spaces.count - 1
             }()
         let tabID =
-            desktopLabel("herdr.tab", of: record).map { desktopTabID(space: space, tab: $0) }
+            tab.map { desktopTabID(space: space, tab: $0) }
             ?? "tab-\(record.address)"
         if let tabIndex = spaces[spaceIndex].tabs.firstIndex(where: { $0.id == tabID }) {
             spaces[spaceIndex].tabs[tabIndex].panes.append(record)
@@ -269,9 +315,12 @@ package enum HerdrCoreOrganization {
     /// current one. Nil when no Terminal shown here lands in it.
     package static func keyDirectory(
         ofWorkspace id: String, terminals: [HerdrCoreTerminalRecord],
-        firstSeenDirectories: [String: String]
+        firstSeenDirectories: [String: String],
+        document: HerdrCoreDesktopDocument? = nil
     ) -> String? {
-        for record in terminals where !record.hasFinished && desktopLabel("herdr.space", of: record) == nil {
+        let documentPlacements = documentPlacementIndex(document)
+        for record in terminals
+        where !record.hasFinished && desktopPlacement(of: record, documentPlacements: documentPlacements) == nil {
             let directory = firstSeenDirectories[record.address] ?? record.cwd
             if workspaceID(directory: directory) == id { return directory }
         }
@@ -287,8 +336,11 @@ package enum HerdrCoreOrganization {
         document: HerdrCoreDesktopDocument?
     ) -> String? {
         let workspaceID = spaceWorkspaceID(space)
-        let planned = plannedSpaces(shown: terminals.filter { !$0.hasFinished }, document: document)
-            .first { $0.id == workspaceID }
+        let documentPlacements = documentPlacementIndex(document)
+        let planned = plannedSpaces(
+            shown: terminals.filter { !$0.hasFinished }, document: document,
+            documentPlacements: documentPlacements
+        ).first { $0.id == workspaceID }
         if let live = planned.flatMap(firstTerminal).map(liveDirectory), !live.isEmpty {
             return live
         }
@@ -298,9 +350,11 @@ package enum HerdrCoreOrganization {
 
     /// The Workspace a Terminal with no parent shown lands in.
     package static func workspaceID(
-        of record: HerdrCoreTerminalRecord, firstSeenDirectories: [String: String]
+        of record: HerdrCoreTerminalRecord, firstSeenDirectories: [String: String],
+        document: HerdrCoreDesktopDocument? = nil
     ) -> String {
-        desktopLabel("herdr.space", of: record).map(spaceWorkspaceID)
+        let documentPlacements = documentPlacementIndex(document)
+        return desktopPlacement(of: record, documentPlacements: documentPlacements).map { spaceWorkspaceID($0.space) }
             ?? workspaceID(directory: firstSeenDirectories[record.address] ?? record.cwd)
     }
 

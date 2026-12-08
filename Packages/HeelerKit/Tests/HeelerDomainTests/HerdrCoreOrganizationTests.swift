@@ -163,6 +163,48 @@ struct HerdrCoreOrganizationTests {
         #expect(Self.outline(result) == ["Alpha: main(t2), (t1 t3), (t4)"])
     }
 
+    @Test func terminalsListedInTheDocumentLandInTheirSpaceWithoutHerdrSpaceLabels() throws {
+        let document = try Self.document([
+            CoreDesktopJSON.space("s1", name: "Speech Estate", tabs: [
+                CoreDesktopJSON.tab("tb1", terminals: ["t3"]),
+                CoreDesktopJSON.tab("tb2", name: "tab 2", terminals: ["t8"]),
+            ]),
+            CoreDesktopJSON.space("s2", name: "Photo Estate for Duo", tabs: [
+                CoreDesktopJSON.tab("tb3", name: "main", terminals: ["t5"]),
+            ]),
+        ])
+        let result = Self.build(
+            [
+                try Self.record("t3", cwd: "/Users/jflam", labels: Self.desktop("s1", "tb1")),
+                try Self.record("t5", cwd: "/Users/jflam", labels: ["where": "Photo Estate for Duo / main"]),
+                try Self.record("t8", cwd: "/Users/jflam", labels: ["where": "Speech Estate / tab 2"]),
+            ], document: document)
+
+        #expect(Self.outline(result) == [
+            "Speech Estate: (t3), tab 2(t8)",
+            "Photo Estate for Duo: main(t5)",
+        ])
+        #expect(
+            HerdrCoreOrganization.workspaceID(
+                of: try Self.record("t5", cwd: "/Users/jflam"), firstSeenDirectories: [:], document: document)
+                == HerdrCoreOrganization.spaceWorkspaceID("s2"))
+    }
+
+    @Test func explicitHerdrSpaceLabelWinsOverStaleDocumentTreePlacement() throws {
+        let document = try Self.document([
+            CoreDesktopJSON.space("s1", name: "Alpha", tabs: [
+                CoreDesktopJSON.tab("tb1", name: "main", terminals: ["t1"]),
+            ]),
+            CoreDesktopJSON.space("s2", name: "Beta", tabs: [
+                CoreDesktopJSON.tab("tb2", name: "side"),
+            ]),
+        ])
+        let result = Self.build(
+            [try Self.record("t1", labels: Self.desktop("s2", "tb2"))], document: document)
+
+        #expect(Self.outline(result) == ["Beta: side(t1)"])
+    }
+
     // MARK: A space nobody named
 
     @Test func aLabelOnlySpaceTakesItsFirstTerminalsCheckoutFolderAfterTheDocumentsSpaces() throws {
