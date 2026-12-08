@@ -463,3 +463,323 @@ package struct TerminalTouchScrollAccumulator {
         self.remainder = remainder
     }
 }
+
+/// Sub-row pixel-smooth scroll state driving 120Hz GPU `sublayerTransform`
+/// motion and authentic iOS boundary rubber-banding on top of Ghostty's
+/// row-addressed viewport.
+///
+/// On the primary screen (local scrollback), fractional finger/momentum travel
+/// moves the rendered terminal surface smoothly pixel-by-pixel instead of
+/// holding still until a full cell height accumulates. Crossing a cell height
+/// emits the integer row step to Ghostty and wraps the fractional offset
+/// continuously. Pulling past the top or bottom scrollback boundary applies
+/// `UIScrollView`-style rubber-band resistance and springs smoothly back to
+/// zero on release.
+///
+/// On alternate-screen TUIs driven over SSH (`isRemote == true`), the state
+/// emits identical discrete wheel row steps while providing gentle damped
+/// sub-row feedback during drag and settling back to `0` on release so fixed
+/// TUI chrome stays crisply aligned.
+package struct TerminalSmoothScrollState: Sendable, Equatable {
+    package struct Bounds: Sendable, Equatable {
+        package let canScrollOlder: Bool
+        package let canScrollNewer: Bool
+        package let isRemote: Bool
+        package let cellHeight: CGFloat
+        package let viewportHeight: CGFloat
+        package let reduceMotion: Bool
+
+        package init(
+            canScrollOlder: Bool,
+            canScrollNewer: Bool,
+            isRemote: Bool,
+            cellHeight: CGFloat,
+            viewportHeight: CGFloat,
+            reduceMotion: Bool = false
+        ) {
+            self.canScrollOlder = canScrollOlder
+            self.canScrollNewer = canScrollNewer
+            self.isRemote = isRemote
+            self.cellHeight = max(8, cellHeight)
+            self.viewportHeight = max(120, viewportHeight)
+            self.reduceMotion = reduceMotion
+        }
+
+        package static func local(
+            total: Int,
+            offset: Int,
+            len: Int,
+            cellHeight: CGFloat,
+            viewportHeight: CGFloat,
+            reduceMotion: Bool = false
+        ) -> Bounds {
+            Bounds(
+                canScrollOlder: offset > 0,
+                canScrollNewer: offset + len < total,
+                isRemote: false,
+                cellHeight: cellHeight,
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
+        }
+
+        package static func remote(
+            cellHeight: CGFloat,
+            viewportHeight: CGFloat,
+            reduceMotion: Bool = false
+        ) -> Bounds {
+            Bounds(
+                canScrollOlder: true,
+                canScrollNewer: true,
+                isRemote: true,
+                cellHeight: cellHeight,
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
+        }
+    }
+
+    package struct StepResult: Sendable, Equatable {
+        /// Integer rows to step (`> 0` toward older content, `< 0` toward newer).
+        package let rows: Int
+        /// Visual vertical translation (points) for the terminal's `sublayerTransform`.
+        package let visualOffsetY: CGFloat
+        /// True when movement pushed into a scrollback boundary (rubber-band active).
+        package let hitBoundary: Bool
+    }
+
+    /// Fractional offset in `(-cellHeight, +cellHeight)`.
+    package private(set) var subRowOffset: CGFloat = 0
+    /// Unclamped overscroll pull distance in points when pushing past a boundary.
+    package private(set) var rubberBandOffset: CGFloat = 0
+    /// Spring velocity (pt/s) used when settling rubber-band or remote-TUI offsets.
+    package private(set) var springVelocity: CGFloat = 0
+
+    /// Standard iOS `UIScrollView.DecelerationRate.normal` per-millisecond factor.
+    package static let normalDecelerationRate: CGFloat = 0.998
+    /// Minimum momentum velocity before coasting stops (pt/s).
+    package static let minimumMomentumVelocity: CGFloat = 12
+
+    private static let rubberBandCoefficient: CGFloat = 0.55
+    private static let maxRubberBandPoints: CGFloat = 68
+    private static let remoteVisualDamping: CGFloat = 0.42
+    private static let remoteVisualMaxFraction: CGFloat = 0.55
+    private static let settleSpringStiffness: CGFloat = 320
+    private static let settleSpringDamping: CGFloat = 36
+
+    package init() {}
+
+    /// True if a 120Hz settle animation is needed to return rubber-band or
+    /// remote-TUI visual offset smoothly to zero after touches end.
+    package func needsSettle(isRemote: Bool) -> Bool {
+        if abs(rubberBandOffset) >= 0.25 { return true }
+        if isRemote && abs(subRowOffset) >= 0.25 { return true }
+        return false
+    }
+
+    /// Current visual Y offset in points for `bounds`.
+    package func visualOffsetY(for bounds: Bounds) -> CGFloat {
+        if bounds.isRemote {
+            guard !bounds.reduceMotion else { return 0 }
+            let maxOffset = bounds.cellHeight * Self.remoteVisualMaxFraction
+            return max(-maxOffset, min(maxOffset, subRowOffset * Self.remoteVisualDamping))
+        }
+        let band = bounds.reduceMotion
+            ? 0
+            : Self.rubberBandTransform(rubberBandOffset, dimension: bounds.viewportHeight)
+        return subRowOffset + band
+    }
+
+    /// Advances scroll state by a vertical drag or momentum delta (`> 0` pulls
+    /// content downward toward older scrollback; `< 0` pushes upward toward
+    /// newer output).
+    package mutating func drag(deltaY: CGFloat, bounds: Bounds) -> StepResult {
+        guard deltaY.isFinite, deltaY != 0 else {
+            return StepResult(
+                rows: 0,
+                visualOffsetY: visualOffsetY(for: bounds),
+                hitBoundary: rubberBandOffset != 0)
+        }
+
+        if bounds.isRemote {
+            rubberBandOffset = 0
+            springVelocity = 0
+            if subRowOffset * deltaY < 0 {
+                subRowOffset = 0
+            }
+            subRowOffset += deltaY
+            let rows = Int(subRowOffset / bounds.cellHeight)
+            subRowOffset -= CGFloat(rows) * bounds.cellHeight
+            return StepResult(
+                rows: rows,
+                visualOffsetY: visualOffsetY(for: bounds),
+                hitBoundary: false)
+        }
+
+        var remaining = deltaY
+        var hitBoundary = false
+
+        if bounds.reduceMotion {
+            rubberBandOffset = 0
+        }
+
+        // 1. Unwind any active boundary rubber-band first so pulling out and
+        //    sliding back tracks the finger 1:1.
+        if rubberBandOffset != 0 {
+            if rubberBandOffset * remaining < 0 {
+                let nextBand = rubberBandOffset + remaining
+                if nextBand * rubberBandOffset <= 0 {
+                    remaining = nextBand
+                    rubberBandOffset = 0
+                } else {
+                    rubberBandOffset = nextBand
+                    remaining = 0
+                }
+            } else {
+                rubberBandOffset += remaining
+                remaining = 0
+                hitBoundary = true
+            }
+        }
+
+        // 2. Apply remaining delta to sub-row scrollback offset and step whole rows.
+        var rows = 0
+        if remaining != 0 {
+            subRowOffset += remaining
+
+            if subRowOffset > 0 {
+                if bounds.canScrollOlder {
+                    let steps = Int(subRowOffset / bounds.cellHeight)
+                    if steps > 0 {
+                        rows += steps
+                        subRowOffset -= CGFloat(steps) * bounds.cellHeight
+                    }
+                } else {
+                    if !bounds.reduceMotion {
+                        rubberBandOffset += subRowOffset
+                    }
+                    subRowOffset = 0
+                    hitBoundary = true
+                }
+            } else if subRowOffset < 0 {
+                if bounds.canScrollNewer {
+                    let steps = Int(subRowOffset / bounds.cellHeight)
+                    if steps < 0 {
+                        rows += steps
+                        subRowOffset -= CGFloat(steps) * bounds.cellHeight
+                    }
+                } else {
+                    if !bounds.reduceMotion {
+                        rubberBandOffset += subRowOffset
+                    }
+                    subRowOffset = 0
+                    hitBoundary = true
+                }
+            }
+        }
+
+        return StepResult(
+            rows: rows,
+            visualOffsetY: visualOffsetY(for: bounds),
+            hitBoundary: hitBoundary || rubberBandOffset != 0)
+    }
+
+    /// Advances one 120Hz display-link frame of momentum coasting and/or
+    /// critically-damped boundary spring settle.
+    ///
+    /// Returns `nil` when both momentum and settle have fully come to rest.
+    package mutating func tickFrame(
+        velocityY: inout CGFloat,
+        dt: CGFloat,
+        bounds: Bounds
+    ) -> StepResult? {
+        let clampedDT = min(1.0 / 30.0, max(0, dt))
+        guard clampedDT > 0 else {
+            return StepResult(
+                rows: 0,
+                visualOffsetY: visualOffsetY(for: bounds),
+                hitBoundary: rubberBandOffset != 0)
+        }
+
+        if abs(velocityY) >= Self.minimumMomentumVelocity {
+            let step = drag(deltaY: velocityY * clampedDT, bounds: bounds)
+            if step.hitBoundary {
+                // Bleed off momentum quickly when coasting into a boundary so
+                // the bounce feels crisp rather than mushy.
+                velocityY *= pow(0.75, clampedDT * 60)
+                if abs(velocityY) < 40 {
+                    velocityY = 0
+                }
+            } else {
+                velocityY *= pow(Self.normalDecelerationRate, clampedDT * 1_000)
+                if abs(velocityY) < Self.minimumMomentumVelocity {
+                    velocityY = 0
+                }
+            }
+            return step
+        }
+
+        velocityY = 0
+
+        if !bounds.isRemote && abs(rubberBandOffset) > 0 {
+            let accel = -Self.settleSpringStiffness * rubberBandOffset
+                - Self.settleSpringDamping * springVelocity
+            springVelocity += accel * clampedDT
+            rubberBandOffset += springVelocity * clampedDT
+            if abs(rubberBandOffset) < 0.25 && abs(springVelocity) < 2 {
+                rubberBandOffset = 0
+                springVelocity = 0
+                return nil
+            }
+            return StepResult(
+                rows: 0,
+                visualOffsetY: visualOffsetY(for: bounds),
+                hitBoundary: true)
+        }
+
+        if bounds.isRemote && abs(subRowOffset) > 0 {
+            let accel = -Self.settleSpringStiffness * subRowOffset
+                - Self.settleSpringDamping * springVelocity
+            springVelocity += accel * clampedDT
+            subRowOffset += springVelocity * clampedDT
+            if abs(subRowOffset) < 0.25 && abs(springVelocity) < 2 {
+                subRowOffset = 0
+                springVelocity = 0
+                return nil
+            }
+            return StepResult(
+                rows: 0,
+                visualOffsetY: visualOffsetY(for: bounds),
+                hitBoundary: false)
+        }
+
+        springVelocity = 0
+        return nil
+    }
+
+    /// Clamps any dangling sub-row offset that now points past a newly reached
+    /// local scrollback edge (for example, after Ghostty confirms reaching the
+    /// bottom live row or the top of scrollback).
+    package mutating func clampToLocalBounds(canScrollOlder: Bool, canScrollNewer: Bool) {
+        if !canScrollOlder && subRowOffset > 0 {
+            subRowOffset = 0
+        }
+        if !canScrollNewer && subRowOffset < 0 {
+            subRowOffset = 0
+        }
+    }
+
+    package mutating func reset() {
+        subRowOffset = 0
+        rubberBandOffset = 0
+        springVelocity = 0
+    }
+
+    /// Apple `UIScrollView` rubber-band mapping: `sign(d) * (|d| * c * H) / (H + c * |d|)`.
+    package static func rubberBandTransform(_ distance: CGFloat, dimension: CGFloat) -> CGFloat {
+        guard distance != 0, dimension > 0 else { return 0 }
+        let absDist = abs(distance)
+        let scaled = (absDist * rubberBandCoefficient * dimension)
+            / (dimension + rubberBandCoefficient * absDist)
+        let capped = min(min(maxRubberBandPoints, dimension * 0.18), scaled)
+        return distance > 0 ? capped : -capped
+    }
+}

@@ -887,7 +887,9 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     private var terminalGridSize = (columns: 80, rows: 24)
     private var hasTerminalGridMetrics = false
     private var terminalCellSize = CGSize(width: 8, height: 16)
-    private var touchScrollAccumulator = TerminalTouchScrollAccumulator()
+    private var smoothScrollState = TerminalSmoothScrollState()
+    private var scrollbarState: TerminalScrollbar?
+    private var appliedVisualScrollOffsetY: CGFloat = 0
     private nonisolated(unsafe) var touchScrollMomentumDisplayLink: CADisplayLink?
     private var touchScrollMomentumVelocityY: CGFloat = 0
     private var touchScrollMomentumTimestamp: CFTimeInterval = 0
@@ -1632,8 +1634,7 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     func setRemoteScrollEnabled(_ isEnabled: Bool) {
         isRemoteScrollEnabled = isEnabled
         if !canScrollCurrentScreen {
-            stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
+            resetSmoothScroll()
         }
     }
 
@@ -2165,7 +2166,6 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
             // Remember the halt until that decision, even after touches end.
             touchStoppedMomentum = isTouchScrollMomentumRunning
             stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
         }
         responderGate.directTouchesBegan(directTouches)
         super.touchesBegan(touches, with: event)
@@ -2176,11 +2176,17 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
         // the touches stay counted until super returns.
         super.touchesEnded(touches, with: event)
         responderGate.directTouchesEnded(Self.directTouchCount(in: touches))
+        if touchScrollGesture.state == .possible {
+            startTouchScrollSettleIfNeeded()
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
         responderGate.directTouchesEnded(Self.directTouchCount(in: touches))
+        if touchScrollGesture.state == .possible {
+            startTouchScrollSettleIfNeeded()
+        }
     }
 
     private static func directTouchCount(in touches: Set<UITouch>) -> Int {
@@ -2191,7 +2197,11 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         if gestureRecognizer === inlineSelectionPan {
-            return hasInlineSelection || inlineSelectionPan?.numberOfTouches == 2
+            let shouldBegin = hasInlineSelection || inlineSelectionPan?.numberOfTouches == 2
+            if shouldBegin {
+                resetSmoothScroll()
+            }
+            return shouldBegin
         }
         if gestureRecognizer === touchScrollGesture {
             let velocity = touchScrollGesture.velocity(in: self)
@@ -2201,11 +2211,14 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
             defer { touchStoppedMomentum = false }
             guard !touchStoppedMomentum else { return false }
             if hasInlineSelection {
+                resetSmoothScroll()
                 return super.gestureRecognizerShouldBegin(gestureRecognizer)
             }
+            let rawLocation = gestureRecognizer.location(in: self)
+            let location = CGPoint(x: rawLocation.x, y: rawLocation.y - appliedVisualScrollOffsetY)
             let canClick = isLocalInputEnabled && (
                 modeTracker.tracksMouse || modeTracker.isAlternateScreen
-                    || keyboardActivationRegion.contains(gestureRecognizer.location(in: self)))
+                    || keyboardActivationRegion.contains(location))
             guard canClick else {
                 // Close a menu on an inert output row or a read-only terminal
                 // without a remote click. Do not reset selection gestures:
@@ -2217,6 +2230,11 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
                 }
                 return false
             }
+            resetSmoothScroll()
+        } else if gestureRecognizer is UILongPressGestureRecognizer
+            || ((gestureRecognizer as? UITapGestureRecognizer)?.numberOfTapsRequired ?? 0) >= 2
+        {
+            resetSmoothScroll()
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -2437,25 +2455,81 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
             scale: window?.screen.nativeScale ?? traitCollection.displayScale)
     }
 
+    private var isCurrentScrollRemote: Bool {
+        modeTracker.remoteScrollSequence(
+            towardOlderContent: true,
+            columns: terminalGridSize.columns,
+            rows: terminalGridSize.rows) != nil
+    }
+
+    private func currentSmoothScrollBounds() -> TerminalSmoothScrollState.Bounds {
+        let cellHeight = max(8, terminalCellSize.height)
+        let viewportHeight = max(120, bounds.height)
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if isCurrentScrollRemote {
+            return .remote(
+                cellHeight: cellHeight,
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
+        }
+        if let bar = scrollbarState {
+            return .local(
+                total: Int(bar.total),
+                offset: Int(bar.offset),
+                len: Int(bar.len),
+                cellHeight: cellHeight,
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
+        }
+        return TerminalSmoothScrollState.Bounds(
+            canScrollOlder: true,
+            canScrollNewer: true,
+            isRemote: false,
+            cellHeight: cellHeight,
+            viewportHeight: viewportHeight,
+            reduceMotion: reduceMotion)
+    }
+
+    private func applyVisualScrollOffset(_ offsetY: CGFloat) {
+        let snapped = abs(offsetY) < 0.1 ? 0 : offsetY
+        guard abs(appliedVisualScrollOffsetY - snapped) > 0.05 else { return }
+        appliedVisualScrollOffsetY = snapped
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = snapped == 0
+            ? CATransform3DIdentity
+            : CATransform3DMakeTranslation(0, snapped, 0)
+        CATransaction.commit()
+    }
+
+    private func resetSmoothScroll() {
+        stopTouchScrollMomentum()
+        smoothScrollState.reset()
+        applyVisualScrollOffset(0)
+    }
+
     /// `point` is where a trackpad or mouse pointer sits; a finger has none,
     /// so its wheel reports aim at the grid's centre.
     @discardableResult
     func scrollTouch(translationY: CGFloat, at point: CGPoint? = nil) -> Int {
         guard canScrollCurrentScreen else { return 0 }
-        let rows = touchScrollAccumulator.rows(
-            for: translationY,
-            pointsPerRow: max(8, terminalCellSize.height))
-        guard rows != 0 else { return 0 }
-        applyScroll(towardOlderContent: rows > 0, rowCount: abs(rows), at: point)
-        onTouchScroll?(rows > 0)
-        return rows
+        let step = smoothScrollState.drag(
+            deltaY: translationY,
+            bounds: currentSmoothScrollBounds())
+        applyVisualScrollOffset(step.visualOffsetY)
+        guard step.rows != 0 else { return 0 }
+        let adjustedPoint = point.map { CGPoint(x: $0.x, y: $0.y - appliedVisualScrollOffsetY) }
+        applyScroll(towardOlderContent: step.rows > 0, rowCount: abs(step.rows), at: adjustedPoint)
+        onTouchScroll?(step.rows > 0)
+        return step.rows
     }
 
     /// One scroll step of `rowCount` lines for chrome that is not a gesture.
     /// Shares ``applyScroll(towardOlderContent:rowCount:)`` with
-    /// ``scrollTouch(translationY:)`` and leaves the touch accumulator alone.
+    /// ``scrollTouch(translationY:)`` and clears any residual sub-row offset.
     func scrollRows(towardOlderContent: Bool, rows rowCount: Int) {
         guard rowCount > 0 else { return }
+        resetSmoothScroll()
         applyScroll(towardOlderContent: towardOlderContent, rowCount: rowCount)
     }
 
@@ -2912,24 +2986,25 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     /// output-area tap with the keyboard.
     func tapAction(at location: CGPoint) -> TerminalTapAction {
         if isTouchScrollMomentumRunning { return .haltMomentum }
-        if keyboardActivationRegion.contains(location) {
+        let adjustedLocation = CGPoint(x: location.x, y: location.y - appliedVisualScrollOffsetY)
+        if keyboardActivationRegion.contains(adjustedLocation) {
             return .report(raisesKeyboard: true)
         }
         let inBottomBand = modeTracker.isAlternateScreen
             && TerminalKeyboardTapTarget.alternateScreenBottomRegion(in: bounds)
-                .contains(location)
+                .contains(adjustedLocation)
         return .report(raisesKeyboard: inBottomBand)
     }
 
     var isTouchScrollMomentumRunning: Bool {
         touchScrollMomentumDisplayLink != nil
+            && abs(touchScrollMomentumVelocityY) >= TerminalSmoothScrollState.minimumMomentumVelocity
     }
 
     @objc private func handleHerdrTouchScrollGesture(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
             stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
         case .changed:
             _ = scrollTouch(translationY: gesture.translation(in: self).y)
             gesture.setTranslation(.zero, in: self)
@@ -2937,7 +3012,7 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
             startTouchScrollMomentum(velocityY: gesture.velocity(in: self).y)
         case .cancelled, .failed:
             stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
+            startTouchScrollSettleIfNeeded()
         default:
             break
         }
@@ -2968,36 +3043,48 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
             gesture.setTranslation(.zero, in: self)
             if gesture.state == .ended {
                 pointerScrollLocation = nil
+                startTouchScrollSettleIfNeeded()
             }
         default:
             pointerScrollLocation = nil
+            startTouchScrollSettleIfNeeded()
         }
     }
 
     func startTouchScrollMomentum(velocityY: CGFloat) {
         guard canScrollCurrentScreen else {
-            stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
+            resetSmoothScroll()
             return
         }
-        guard abs(velocityY) >= 80 else {
-            touchScrollAccumulator.reset()
+        let hasMomentum = abs(velocityY) >= 80
+        let needsSettle = smoothScrollState.needsSettle(isRemote: isCurrentScrollRemote)
+        guard hasMomentum || needsSettle else {
             return
         }
         stopTouchScrollMomentum()
-        touchScrollMomentumVelocityY = max(-4_000, min(4_000, velocityY))
+        touchScrollMomentumVelocityY = hasMomentum ? max(-4_000, min(4_000, velocityY)) : 0
         touchScrollMomentumTimestamp = 0
         let displayLink = CADisplayLink(
             target: TouchScrollMomentumTicker(self),
             selector: #selector(TouchScrollMomentumTicker.tick(_:)))
+        // Request 120Hz on ProMotion displays (iPhone Pro, iPhone Duo, iPad Pro)
+        // so sub-row translation and spring settles run at full refresh rate.
+        displayLink.preferredFrameRateRange = CAFrameRateRange(
+            minimum: 80, maximum: 120, preferred: 120)
         touchScrollMomentumDisplayLink = displayLink
         displayLink.add(to: .main, forMode: .common)
     }
 
+    private func startTouchScrollSettleIfNeeded() {
+        guard touchScrollMomentumDisplayLink == nil,
+              smoothScrollState.needsSettle(isRemote: isCurrentScrollRemote)
+        else { return }
+        startTouchScrollMomentum(velocityY: 0)
+    }
+
     fileprivate func advanceTouchScrollMomentum(_ displayLink: CADisplayLink) {
-        guard canScrollCurrentScreen, abs(touchScrollMomentumVelocityY) >= 20 else {
-            stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
+        guard canScrollCurrentScreen else {
+            resetSmoothScroll()
             return
         }
         guard touchScrollMomentumTimestamp > 0 else {
@@ -3007,8 +3094,23 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
 
         let elapsed = min(1.0 / 30.0, displayLink.timestamp - touchScrollMomentumTimestamp)
         touchScrollMomentumTimestamp = displayLink.timestamp
-        _ = scrollTouch(translationY: touchScrollMomentumVelocityY * elapsed)
-        touchScrollMomentumVelocityY *= pow(0.998, elapsed * 1_000)
+
+        let bounds = currentSmoothScrollBounds()
+        guard let step = smoothScrollState.tickFrame(
+            velocityY: &touchScrollMomentumVelocityY,
+            dt: elapsed,
+            bounds: bounds)
+        else {
+            applyVisualScrollOffset(smoothScrollState.visualOffsetY(for: bounds))
+            stopTouchScrollMomentum()
+            return
+        }
+
+        applyVisualScrollOffset(step.visualOffsetY)
+        if step.rows != 0 {
+            applyScroll(towardOlderContent: step.rows > 0, rowCount: abs(step.rows))
+            onTouchScroll?(step.rows > 0)
+        }
     }
 
     private func stopTouchScrollMomentum() {
@@ -3019,8 +3121,7 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     }
 
     private func reliableInputDidBegin() {
-        stopTouchScrollMomentum()
-        touchScrollAccumulator.reset()
+        resetSmoothScroll()
     }
 
     /// Stops inertial remote scroll. App-owned Esc no longer goes through
@@ -3032,8 +3133,21 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
 }
 
 extension HeelerTerminalView: TerminalSurfaceOpenURLDelegate,
-    TerminalSurfaceLifecycleDelegate, TerminalSurfaceGridResizeDelegate
+    TerminalSurfaceLifecycleDelegate, TerminalSurfaceGridResizeDelegate,
+    TerminalSurfaceScrollbarDelegate
 {
+    func terminalDidUpdateScrollbar(_ scrollbar: TerminalScrollbar) {
+        scrollbarState = scrollbar
+        guard !isCurrentScrollRemote else { return }
+        let canScrollOlder = scrollbar.offset > 0
+        let canScrollNewer = scrollbar.offset + scrollbar.len < scrollbar.total
+        smoothScrollState.clampToLocalBounds(
+            canScrollOlder: canScrollOlder,
+            canScrollNewer: canScrollNewer)
+        if touchScrollGesture.state == .possible && touchScrollMomentumDisplayLink == nil {
+            applyVisualScrollOffset(smoothScrollState.visualOffsetY(for: currentSmoothScrollBounds()))
+        }
+    }
     func terminalDidRequestOpenURL(_ url: String, kind _: TerminalOpenURLKind) {
         guard let url = TerminalLinkPolicy.url(for: url) else { return }
         onOpenLink?(url)
@@ -3046,6 +3160,8 @@ extension HeelerTerminalView: TerminalSurfaceOpenURLDelegate,
     /// tap-to-cell mapping and touch-scroll row heights don't fall back to the
     /// 8×16 default.
     func terminalDidResize(_ size: TerminalGridMetrics) {
+        scrollbarState = nil
+        resetSmoothScroll()
         terminalGridSize = (Int(size.columns), Int(size.rows))
         hasTerminalGridMetrics = true
         guard size.cellWidthPixels > 0, size.cellHeightPixels > 0 else { return }
@@ -3066,6 +3182,8 @@ extension HeelerTerminalView: TerminalSurfaceOpenURLDelegate,
     func terminalDidAttachSurface(_: TerminalSurface) {}
 
     func terminalDidDetachSurface() {
+        scrollbarState = nil
+        resetSmoothScroll()
         removeOrphanedSurfaceLayers()
     }
 }
