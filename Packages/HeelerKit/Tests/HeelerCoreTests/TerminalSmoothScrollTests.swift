@@ -119,4 +119,24 @@ struct TerminalSmoothScrollTests {
         #expect(state.subRowOffset == 0)
         #expect(state.visualOffsetY(for: remote) == 0)
     }
+
+    @Test("Reduce Motion disables boundary rubber-banding and remote visual deflection")
+    func reduceMotionOmitsRubberBandAndRemoteDeflection() {
+        let atBottom = TerminalSmoothScrollState.Bounds.local(
+            total: 200, offset: 160, len: 40, cellHeight: 20, viewportHeight: 800, reduceMotion: true)
+        var localState = TerminalSmoothScrollState()
+        let pull = localState.drag(deltaY: -40, bounds: atBottom)
+        #expect(pull.rows == 0)
+        #expect(pull.hitBoundary)
+        #expect(pull.visualOffsetY == 0)
+        #expect(localState.rubberBandOffset == 0)
+        #expect(!localState.needsSettle(isRemote: false))
+
+        let remote = TerminalSmoothScrollState.Bounds.remote(
+            cellHeight: 20, viewportHeight: 800, reduceMotion: true)
+        var remoteState = TerminalSmoothScrollState()
+        let drag = remoteState.drag(deltaY: 12, bounds: remote)
+        #expect(drag.rows == 0)
+        #expect(drag.visualOffsetY == 0)
+    }
 }

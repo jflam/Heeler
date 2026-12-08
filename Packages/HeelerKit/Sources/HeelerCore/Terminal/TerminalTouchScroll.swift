@@ -487,19 +487,22 @@ package struct TerminalSmoothScrollState: Sendable, Equatable {
         package let isRemote: Bool
         package let cellHeight: CGFloat
         package let viewportHeight: CGFloat
+        package let reduceMotion: Bool
 
         package init(
             canScrollOlder: Bool,
             canScrollNewer: Bool,
             isRemote: Bool,
             cellHeight: CGFloat,
-            viewportHeight: CGFloat
+            viewportHeight: CGFloat,
+            reduceMotion: Bool = false
         ) {
             self.canScrollOlder = canScrollOlder
             self.canScrollNewer = canScrollNewer
             self.isRemote = isRemote
             self.cellHeight = max(8, cellHeight)
             self.viewportHeight = max(120, viewportHeight)
+            self.reduceMotion = reduceMotion
         }
 
         package static func local(
@@ -507,23 +510,30 @@ package struct TerminalSmoothScrollState: Sendable, Equatable {
             offset: Int,
             len: Int,
             cellHeight: CGFloat,
-            viewportHeight: CGFloat
+            viewportHeight: CGFloat,
+            reduceMotion: Bool = false
         ) -> Bounds {
             Bounds(
                 canScrollOlder: offset > 0,
                 canScrollNewer: offset + len < total,
                 isRemote: false,
                 cellHeight: cellHeight,
-                viewportHeight: viewportHeight)
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
         }
 
-        package static func remote(cellHeight: CGFloat, viewportHeight: CGFloat) -> Bounds {
+        package static func remote(
+            cellHeight: CGFloat,
+            viewportHeight: CGFloat,
+            reduceMotion: Bool = false
+        ) -> Bounds {
             Bounds(
                 canScrollOlder: true,
                 canScrollNewer: true,
                 isRemote: true,
                 cellHeight: cellHeight,
-                viewportHeight: viewportHeight)
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
         }
     }
 
@@ -568,10 +578,14 @@ package struct TerminalSmoothScrollState: Sendable, Equatable {
     /// Current visual Y offset in points for `bounds`.
     package func visualOffsetY(for bounds: Bounds) -> CGFloat {
         if bounds.isRemote {
+            guard !bounds.reduceMotion else { return 0 }
             let maxOffset = bounds.cellHeight * Self.remoteVisualMaxFraction
             return max(-maxOffset, min(maxOffset, subRowOffset * Self.remoteVisualDamping))
         }
-        return subRowOffset + Self.rubberBandTransform(rubberBandOffset, dimension: bounds.viewportHeight)
+        let band = bounds.reduceMotion
+            ? 0
+            : Self.rubberBandTransform(rubberBandOffset, dimension: bounds.viewportHeight)
+        return subRowOffset + band
     }
 
     /// Advances scroll state by a vertical drag or momentum delta (`> 0` pulls
@@ -602,6 +616,10 @@ package struct TerminalSmoothScrollState: Sendable, Equatable {
 
         var remaining = deltaY
         var hitBoundary = false
+
+        if bounds.reduceMotion {
+            rubberBandOffset = 0
+        }
 
         // 1. Unwind any active boundary rubber-band first so pulling out and
         //    sliding back tracks the finger 1:1.
@@ -635,7 +653,9 @@ package struct TerminalSmoothScrollState: Sendable, Equatable {
                         subRowOffset -= CGFloat(steps) * bounds.cellHeight
                     }
                 } else {
-                    rubberBandOffset += subRowOffset
+                    if !bounds.reduceMotion {
+                        rubberBandOffset += subRowOffset
+                    }
                     subRowOffset = 0
                     hitBoundary = true
                 }
@@ -647,7 +667,9 @@ package struct TerminalSmoothScrollState: Sendable, Equatable {
                         subRowOffset -= CGFloat(steps) * bounds.cellHeight
                     }
                 } else {
-                    rubberBandOffset += subRowOffset
+                    if !bounds.reduceMotion {
+                        rubberBandOffset += subRowOffset
+                    }
                     subRowOffset = 0
                     hitBoundary = true
                 }

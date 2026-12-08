@@ -2211,11 +2211,14 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
             defer { touchStoppedMomentum = false }
             guard !touchStoppedMomentum else { return false }
             if hasInlineSelection {
+                resetSmoothScroll()
                 return super.gestureRecognizerShouldBegin(gestureRecognizer)
             }
+            let rawLocation = gestureRecognizer.location(in: self)
+            let location = CGPoint(x: rawLocation.x, y: rawLocation.y - appliedVisualScrollOffsetY)
             let canClick = isLocalInputEnabled && (
                 modeTracker.tracksMouse || modeTracker.isAlternateScreen
-                    || keyboardActivationRegion.contains(gestureRecognizer.location(in: self)))
+                    || keyboardActivationRegion.contains(location))
             guard canClick else {
                 // Close a menu on an inert output row or a read-only terminal
                 // without a remote click. Do not reset selection gestures:
@@ -2227,6 +2230,11 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
                 }
                 return false
             }
+            resetSmoothScroll()
+        } else if gestureRecognizer is UILongPressGestureRecognizer
+            || ((gestureRecognizer as? UITapGestureRecognizer)?.numberOfTapsRequired ?? 0) >= 2
+        {
+            resetSmoothScroll()
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -2457,8 +2465,12 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     private func currentSmoothScrollBounds() -> TerminalSmoothScrollState.Bounds {
         let cellHeight = max(8, terminalCellSize.height)
         let viewportHeight = max(120, bounds.height)
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
         if isCurrentScrollRemote {
-            return .remote(cellHeight: cellHeight, viewportHeight: viewportHeight)
+            return .remote(
+                cellHeight: cellHeight,
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
         }
         if let bar = scrollbarState {
             return .local(
@@ -2466,14 +2478,16 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
                 offset: Int(bar.offset),
                 len: Int(bar.len),
                 cellHeight: cellHeight,
-                viewportHeight: viewportHeight)
+                viewportHeight: viewportHeight,
+                reduceMotion: reduceMotion)
         }
         return TerminalSmoothScrollState.Bounds(
             canScrollOlder: true,
             canScrollNewer: true,
             isRemote: false,
             cellHeight: cellHeight,
-            viewportHeight: viewportHeight)
+            viewportHeight: viewportHeight,
+            reduceMotion: reduceMotion)
     }
 
     private func applyVisualScrollOffset(_ offsetY: CGFloat) {
@@ -2972,12 +2986,13 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     /// output-area tap with the keyboard.
     func tapAction(at location: CGPoint) -> TerminalTapAction {
         if isTouchScrollMomentumRunning { return .haltMomentum }
-        if keyboardActivationRegion.contains(location) {
+        let adjustedLocation = CGPoint(x: location.x, y: location.y - appliedVisualScrollOffsetY)
+        if keyboardActivationRegion.contains(adjustedLocation) {
             return .report(raisesKeyboard: true)
         }
         let inBottomBand = modeTracker.isAlternateScreen
             && TerminalKeyboardTapTarget.alternateScreenBottomRegion(in: bounds)
-                .contains(location)
+                .contains(adjustedLocation)
         return .report(raisesKeyboard: inBottomBand)
     }
 
