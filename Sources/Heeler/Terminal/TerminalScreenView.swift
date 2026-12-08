@@ -1634,8 +1634,7 @@ final class HeelerTerminalView: UITerminalView, TerminalByteSink {
     func setRemoteScrollEnabled(_ isEnabled: Bool) {
         isRemoteScrollEnabled = isEnabled
         if !canScrollCurrentScreen {
-            stopTouchScrollMomentum()
-            touchScrollAccumulator.reset()
+            resetSmoothScroll()
         }
     }
 
