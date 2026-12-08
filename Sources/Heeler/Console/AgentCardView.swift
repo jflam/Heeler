@@ -131,26 +131,31 @@ struct AgentCardView: View {
     ) -> some View {
         // Centered, not baseline-aligned: the status capsule is smaller
         // type with padding, so baseline alignment drops it below Row 1.
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 0) {
             if let heading {
                 ConsoleCheckoutTitleText(title: heading.title, font: heading.font, isQuiet: !heading.isProminent)
+                    .layoutPriority(1)
             } else {
                 AgentCardTitle(
                     tokens: presentation.rows.first ?? [], qualifier: qualifier, isSaved: saved != nil,
                     isOnCard: lead == .card)
+                    .layoutPriority(1)
             }
             if isPinned {
                 Image(systemName: "pin.fill")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-                    .layoutPriority(1)
+                    .padding(.leading, 8)
+                    .layoutPriority(2)
                     .accessibilityLabel("Pinned")
             }
             Spacer(minLength: 8)
-            if !trailing.isEmpty { trailingView(trailing) }
+            if !trailing.isEmpty { trailingEntryViews(trailing) }
             if saved != nil {
                 SavedChatBadge()
                     .fixedSize()
+                    .padding(.leading, trailing.isEmpty ? 0 : 8)
+                    .layoutPriority(2)
             }
         }
         .modifier(AgentTitleLineMinHeight())
@@ -214,44 +219,34 @@ struct AgentCardView: View {
         ForEach(Array(lines.enumerated()), id: \.offset) { @Sendable index, line in
             let isTitle = index == titleLine
             MainActorContent {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
                     if !line.leading.isEmpty {
                         AgentRowText(tokens: line.leading, isSecondary: !isTitle || saved != nil)
                             .font(isTitle ? Self.cardTitleFont : .caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .layoutPriority(1)
                     }
                     if !line.trailing.isEmpty {
                         Spacer(minLength: line.leading.isEmpty ? 0 : 8)
-                        trailingView(line.trailing, isOwnLine: line.leading.isEmpty)
+                        trailingEntryViews(line.trailing, isOwnLine: line.leading.isEmpty)
                     }
                 }
             }
         }
     }
 
-    /// A line's right side, which keeps its width: the line's own fields
-    /// truncate first. `isOwnLine` where nothing leads the line, whose Host
-    /// gives way to the totals.
-    private func trailingView(_ entries: [AgentCardTrailing], isOwnLine: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            trailingEntryViews(entries, isOwnLine: isOwnLine)
-        }
-        .layoutPriority(1)
-    }
-
-    /// Text entries read apart by a separator, the totals by a gap. The
-    /// Host and the totals keep their width before the text fields. Built
-    /// as `detailLineViews` builds its lines.
+    /// Text entries read apart by a separator, the totals by a gap. Compact
+    /// badges keep their width above the leading title, while text fields and
+    /// the Host label yield so long hostnames never crush session names.
     func trailingEntryViews(
         _ entries: [AgentCardTrailing], isOwnLine: Bool = false
     ) -> ForEach<[(offset: Int, element: AgentCardTrailing)], Int, some View> {
         ForEach(Array(entries.enumerated()), id: \.offset) { @Sendable index, entry in
             let followsText = index > 0 && entries[index - 1].isText && entry.isText
             let priority: Double = switch entry {
-            case .fields: 0
-            case .host: isOwnLine ? 0 : 1
-            case .statusBadge, .changes: 1
+            case .fields, .host: 0
+            case .statusBadge, .changes: 2
             }
             MainActorContent {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -263,8 +258,8 @@ struct AgentCardView: View {
                     trailingEntry(entry)
                 }
                 .padding(.leading, index > 0 && !followsText ? 8 : 0)
-                .layoutPriority(priority)
             }
+            .layoutPriority(priority)
         }
     }
 
@@ -288,10 +283,12 @@ struct AgentCardView: View {
     }
 
     private var hostText: some View {
-        Text(verbatim: agent.hostName)
+        let label = AgentHostDisplayLabel.compact(agent.hostName)
+        return Text(verbatim: label)
             .font(.caption)
             .foregroundStyle(saved?.tone.tint ?? .secondary)
             .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.leading, saved == nil ? 0 : 11)
             .overlay(alignment: .leading) {
                 if let saved {
@@ -301,7 +298,7 @@ struct AgentCardView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                Text(verbatim: saved.map { "\(agent.hostName), \($0.text)" } ?? agent.hostName))
+                Text(verbatim: saved.map { "\(label), \($0.text)" } ?? label))
     }
 }
 
