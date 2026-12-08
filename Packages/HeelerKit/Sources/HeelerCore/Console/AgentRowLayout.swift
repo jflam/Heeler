@@ -201,9 +201,19 @@ package struct AgentRowLayout: Codable, Equatable, Sendable {
     /// snapshot.
     package static let consoleDefault = hostWithoutPluginDefault
 
+    /// Default Console layout for `herdr-core` Hosts: Herdr Desktop Space name
+    /// (plus Tab name when a Space has multiple tabs) on Row 1, and the live
+    /// conversation/terminal title on Row 2 so rows match the Herdr desktop app.
+    package static let herdrCoreDefault = AgentRowLayout(rows: [
+        [.init(.workspace), .init(.tab)], [.init(.terminalTitleStripped)],
+    ])
+
     /// Where the rows of a Host of `kind` that follows no plugin start.
     package static func withoutPlugin(on kind: ServerKind?) -> AgentRowLayout {
-        hostWithoutPluginDefault
+        switch kind {
+        case .herdrCore: herdrCoreDefault
+        default: hostWithoutPluginDefault
+        }
     }
 
     package var rowGap: Int

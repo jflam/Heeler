@@ -111,6 +111,7 @@ package struct ConsoleAgent: Identifiable, Sendable, Equatable {
     package var showsTabLabel: Bool {
         guard let tabLabel, !tabLabel.isEmpty else { return false }
         if workspaceTabCount > 1 { return true }
+        if backend == .core, tabLabel == "main" { return false }
         guard let tabPosition else { return true }
         return tabLabel != String(tabPosition)
     }
