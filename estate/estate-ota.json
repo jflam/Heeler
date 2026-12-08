@@ -1,0 +1,18 @@
+{
+  "slug": "heeler",
+  "title": "Heeler",
+  "subtitle": "Coding agent console & libghostty terminal · herdr-core / tmux",
+  "bundleId": "com.jflam.heeler",
+  "scheme": "Heeler",
+  "project": "Heeler.xcodeproj",
+  "workdir": "..",
+  "teamId": "M52ASUK669",
+  "xcodegen": true,
+  "buildNumberFile": "build-number",
+  "derivedDataPath": "build-ota",
+  "spmCachePath": "build-spm",
+  "ipaName": "Heeler.ipa",
+  "extraXcodebuildArgs": [
+    "HEELER_SOURCE_REVISION={rev}"
+  ]
+}
