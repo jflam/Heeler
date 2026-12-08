@@ -468,6 +468,10 @@ private struct ConsoleAgentDetailHost: View {
                         ui.agentShowingChat = nil
                     }
                 },
+                preservedSurface: ui.agentDetailSurface?.agentID == id ? ui.agentDetailSurface?.surface : nil,
+                onSurfaceChanged: { surface in
+                    ui.agentDetailSurface = (agentID: id, surface: surface)
+                },
                 repeatLandings: repeatLandings,
                 shellRoute: shellRoute,
                 composerSession: session

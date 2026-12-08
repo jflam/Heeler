@@ -28,6 +28,9 @@ struct AgentDetailView: View {
     /// Told whether Chat is shown in place of the terminal, for the same
     /// reason.
     private let onShowsChat: ((Bool) -> Void)?
+    /// Reports the open detail's active surface so a size-class remount
+    /// (such as rotating an iPhone Duo) keeps Chat or Terminal in place.
+    private let onSurfaceChanged: ((AgentDetailSurface) -> Void)?
     /// Bumped when a notification lands on this Agent while it is already
     /// on the path: a pushed Shell Terminal steps back to it.
     private let repeatLandings: Int
@@ -109,6 +112,8 @@ struct AgentDetailView: View {
         onSelectTerminal: ((ConsoleTerminal) -> Void)? = nil,
         onShowsChanges: ((Bool) -> Void)? = nil,
         onShowsChat: ((Bool) -> Void)? = nil,
+        preservedSurface: AgentDetailSurface? = nil,
+        onSurfaceChanged: ((AgentDetailSurface) -> Void)? = nil,
         repeatLandings: Int = 0,
         shellRoute: Binding<WorkspaceTerminalRoute?>? = nil,
         composerSession: AgentComposerSession? = nil,
@@ -121,7 +126,7 @@ struct AgentDetailView: View {
         self.terminal = terminal
         self.inputMode = inputMode
         self.detailSurface = detailSurface
-        let opening = Self.openingChoice(
+        let opening = preservedSurface ?? Self.openingChoice(
             for: agent.id, console: console, preferred: detailSurface.preferred)
         _surface = State(initialValue: opening)
         self.hosts = hosts
@@ -136,6 +141,7 @@ struct AgentDetailView: View {
         self.onSelectTerminal = onSelectTerminal
         self.onShowsChanges = onShowsChanges
         self.onShowsChat = onShowsChat
+        self.onSurfaceChanged = onSurfaceChanged
         self.repeatLandings = repeatLandings
         heldShellRoute = shellRoute
         let session = composerSession ?? console.composerSession(for: agent)
@@ -775,6 +781,7 @@ struct AgentDetailView: View {
             attachReference.showsChat = current == .chat
             sceneRouting?.chatSurfaceDidChange(agent: current == .chat ? agent.id : nil)
             onShowsChat?(current == .chat && shellRoute == nil)
+            onSurfaceChanged?(surface)
             if previous != current { applyTerminalAccess() }
         }
         // Back from a pushed Shell Terminal: the Agent's surface comes back

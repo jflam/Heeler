@@ -57,6 +57,9 @@ final class ConsoleViewState {
     var foldingSection: ConsoleWorkspaceSection.ID? = nil
     var foldGeneration = 0
     var agentShowingChat: ConsoleAgent.ID? = nil
+    /// Preserves an open Agent detail's active surface (Chat or Terminal) across
+    /// size-class remounts (such as rotating an iPhone Duo), matching `agentShellRoute`.
+    @ObservationIgnored var agentDetailSurface: (agentID: ConsoleAgent.ID, surface: AgentDetailSurface)? = nil
     var agentShellRoute: AgentShellRoute? = nil
     var rememberedSelections: [ConsoleTab: ParkedSelection] = [:]
     var detailOpening = 0
@@ -622,6 +625,7 @@ struct ConsoleView: View {
 
     func handleRouterPathChanged(old: [ConsoleAgent.ID], path: [ConsoleAgent.ID]) {
         if agentShellRoute?.agentID != path.last { agentShellRoute = nil }
+        if ui.agentDetailSurface?.agentID != path.last { ui.agentDetailSurface = nil }
         guard !path.isEmpty else { return }
         bringAgentForward(
             parking: old.last.map { .agent($0) } ?? selectedTerminal.map { .terminal($0) })
