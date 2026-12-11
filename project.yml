@@ -28,6 +28,8 @@ settings:
 packages:
   HeelerKit:
     path: Packages/HeelerKit
+  ParakeetASR:
+    path: Packages/ParakeetASR
   # Repository-local package owning the libssh2/OpenSSL implementation and
   # checked-in native artifacts. The one SSH backend (ADR 0011).
   HeelerSSH:
@@ -178,6 +180,8 @@ targets:
       - package: HeelerSSH
       - package: HeelerOverlay
       - package: GhosttyTerminal
+      - package: ParakeetASR
+        product: ParakeetASR
       - target: HeelerNotificationService
       - target: HeelerWidgets
     postBuildScripts:

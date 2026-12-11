@@ -106,7 +106,15 @@ final class HeelerAppModel {
         detailSurface = AgentDetailSurfaceSettings()
         let relaySettings = NotificationRelaySettings()
         self.relaySettings = relaySettings
-        voiceInput = VoiceInputSession(settings: VoiceInputSettings())
+        let voiceSettings = VoiceInputSettings()
+        if voiceSettings.service == nil {
+            voiceSettings.saveOnDevice(language: "en-US")
+        }
+        voiceInput = VoiceInputSession(
+            settings: voiceSettings,
+            recorder: SystemVoiceRecorder(),
+            recognizers: EstateParakeetVoice.recognizers())
+        EstateParakeetVoice.prewarmIfCached()
         // Preference reads/writes borrow the Console's live per-Host SSH
         // connections (#75); the token comes from push bootstrap (#71), and
         // the custom relay URL (#76) rides along into each Host's notify.json.
