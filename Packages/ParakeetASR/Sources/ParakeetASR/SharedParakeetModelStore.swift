@@ -70,9 +70,14 @@ public enum SharedParakeetModelStore {
         }
     }
 
+    /// Exact leaf directory name FluidAudio's `AsrModels` expects (`version.repo.folderName`).
+    public static func repoFolderName(for version: AsrModelVersion) -> String {
+        AsrModels.defaultCacheDirectory(for: version).lastPathComponent
+    }
+
     public static func modelDirectory(for version: AsrModelVersion, root: URL? = nil) -> URL {
         let base = root ?? rootDirectory()
-        return base.appendingPathComponent(versionKey(for: version), isDirectory: true)
+        return base.appendingPathComponent(repoFolderName(for: version), isDirectory: true)
     }
 
     /// Fast readiness check: true if the shared directory has a valid model + manifest,
@@ -171,34 +176,39 @@ public enum SharedParakeetModelStore {
         }
 
         // 2. Zero-download migration from this app's legacy per-app FluidAudio cache if present.
+        let folderName = repoFolderName(for: version)
         let legacyDir = AsrModels.defaultCacheDirectory(for: version)
         if legacyDir.standardizedFileURL != finalDir.standardizedFileURL,
            AsrModels.modelsExist(at: legacyDir, version: version) {
-            let staging = baseRoot.appendingPathComponent(".\(versionKey).migrate-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: staging) }
-            try FileManager.default.copyItem(at: legacyDir, to: staging)
-            let manifest = try writeManifest(in: staging, versionKey: versionKey)
-            try atomicReplace(target: finalDir, with: staging)
+            let stagingParent = baseRoot.appendingPathComponent(".\(versionKey).migrate-\(UUID().uuidString)", isDirectory: true)
+            let stagingModelDir = stagingParent.appendingPathComponent(folderName, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: stagingParent) }
+            try FileManager.default.createDirectory(at: stagingParent, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: legacyDir, to: stagingModelDir)
+            let manifest = try writeManifest(in: stagingModelDir, versionKey: versionKey)
+            try atomicReplace(target: finalDir, with: stagingModelDir)
             // Reclaim duplicate space in legacy per-app container now that shared copy is sealed.
             try? FileManager.default.removeItem(at: legacyDir)
             rememberVerifiedDigest(manifest.bundleDigest, for: finalDir.path)
             return finalDir
         }
 
-        // 3. Clean atomic download into a staging directory, then hash + seal + rename.
-        let staging = baseRoot.appendingPathComponent(".\(versionKey).tmp-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: staging) }
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        // 3. Clean atomic download into a staging parent whose child has FluidAudio's exact repo folder name,
+        //    then hash + seal + atomically move into `finalDir`.
+        let stagingParent = baseRoot.appendingPathComponent(".\(versionKey).tmp-\(UUID().uuidString)", isDirectory: true)
+        let stagingModelDir = stagingParent.appendingPathComponent(folderName, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: stagingParent) }
+        try FileManager.default.createDirectory(at: stagingParent, withIntermediateDirectories: true)
 
         _ = try await AsrModels.download(
-            to: staging,
+            to: stagingModelDir,
             force: true,
             version: version,
             encoderComputeUnits: encoderComputeUnits,
             progressHandler: progressHandler
         )
-        let manifest = try writeManifest(in: staging, versionKey: versionKey)
-        try atomicReplace(target: finalDir, with: staging)
+        let manifest = try writeManifest(in: stagingModelDir, versionKey: versionKey)
+        try atomicReplace(target: finalDir, with: stagingModelDir)
         rememberVerifiedDigest(manifest.bundleDigest, for: finalDir.path)
         return finalDir
     }

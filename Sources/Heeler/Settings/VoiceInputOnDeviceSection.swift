@@ -92,7 +92,7 @@ struct VoiceInputOnDeviceSection: View {
                 downloadProgress = nil
                 downloadTask = nil
                 isInstalled = EstateParakeetEngine.isModelCached(target)
-                downloadError = String(localized: "The Parakeet model could not be downloaded.")
+                downloadError = "Download failed: \(error.localizedDescription)" 
             }
         }
     }
