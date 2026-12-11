@@ -1,5 +1,6 @@
 import SwiftUI
 import HeelerDomain
+import ParakeetASR
 
 /// On Device's NVIDIA Parakeet speech model (local Apple Neural Engine).
 @available(iOS 26.0, *)
@@ -53,7 +54,14 @@ struct VoiceInputOnDeviceSection: View {
     @ViewBuilder
     private var modelRow: some View {
         if isInstalled {
-            LabeledContent("Speech Model", value: String(localized: "Installed"))
+            let tag: String = {
+                let scope = SharedParakeetModelStore.isUsingSharedAppGroup ? "Shared" : "Installed"
+                if let sha = SharedParakeetModelStore.shortDigest(for: selectedModel.fluidVersion) {
+                    return "\(scope) · sha256:\(sha)"
+                }
+                return scope
+            }()
+            LabeledContent("Speech Model", value: tag)
         } else if let progress = downloadProgress {
             ProgressView(value: progress) { Text("Downloading \(selectedModel.shortName)…") }
         } else {

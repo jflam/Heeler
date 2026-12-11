@@ -7,6 +7,7 @@
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.com.jflam.heeler.shared</string>
+		<string>group.com.jflam.estate.shared</string>
 	</array>
 </dict>
 </plist>

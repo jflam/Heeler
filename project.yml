@@ -123,6 +123,7 @@ targets:
         # Keychain access group holding the Notification Keys.
         com.apple.security.application-groups:
           - group.com.jflam.heeler.shared
+          - group.com.jflam.estate.shared
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

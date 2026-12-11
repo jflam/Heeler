@@ -61,8 +61,7 @@ actor EstateParakeetEngine {
     private var decoderLayers: Int = 2
 
     nonisolated static func isModelCached(_ choice: EstateParakeetModel) -> Bool {
-        let dir = AsrModels.defaultCacheDirectory(for: choice.fluidVersion)
-        return AsrModels.modelsExist(at: dir, version: choice.fluidVersion)
+        SharedParakeetModelStore.isModelReady(choice.fluidVersion)
     }
 
     func ensureLoaded(
@@ -82,9 +81,9 @@ actor EstateParakeetEngine {
         let mlConfig = MLModelConfiguration()
         mlConfig.computeUnits = .cpuAndNeuralEngine
         let version = choice.fluidVersion
-        let models = try await AsrModels.downloadAndLoad(
-            configuration: mlConfig,
+        let models = try await SharedParakeetModelStore.downloadAndLoad(
             version: version,
+            configuration: mlConfig,
             encoderComputeUnits: .cpuAndNeuralEngine,
             progressHandler: { progress in
                 onProgress?(progress.fractionCompleted)
