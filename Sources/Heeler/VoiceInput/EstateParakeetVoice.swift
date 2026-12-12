@@ -97,14 +97,28 @@ actor EstateParakeetEngine {
         onProgress?(1.0)
     }
 
-    func transcribe(samples: [Float]) async throws -> String {
+    func transcribe(samples: [Float]) async throws -> ParakeetPostProcessResult {
         guard let manager else {
             throw DeviceVoiceTranscriberError.modelNotInstalled
         }
-        guard samples.count >= 3_200 else { return "" }
+        guard samples.count >= 3_200 else {
+            return ParakeetPostProcessResult(rawText: "", text: "", ctcApplied: false, layer1Applied: false)
+        }
         var state = try TdtDecoderState(decoderLayers: decoderLayers)
         let result = try await manager.transcribe(samples, decoderState: &state)
-        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var processed = await ParakeetPostProcessor.process(asrResult: result, audioSamples: samples, applyCTCBoost: true)
+        if !processed.text.isEmpty && SpeechVocabularyStore.isAutoPolishEnabled {
+            if let polished = try? await SpeechVocabularyStore.polish(text: processed.text, rawText: processed.rawText),
+               polished.changed, !polished.polished.isEmpty {
+                processed = ParakeetPostProcessResult(
+                    rawText: processed.rawText,
+                    text: polished.polished,
+                    ctcApplied: processed.ctcApplied,
+                    layer1Applied: true
+                )
+            }
+        }
+        return processed
     }
 }
 
@@ -177,7 +191,11 @@ final class EstateParakeetTranscriber: VoiceStreamRecognizer {
         guard active else { return "" }
         active = false
         let samples = collector.takeAll()
-        return try await EstateParakeetEngine.shared.transcribe(samples: samples)
+        let processed = try await EstateParakeetEngine.shared.transcribe(samples: samples)
+        if !processed.text.isEmpty {
+            EstateDictationTracker.shared.recordDictation(text: processed.text, rawText: processed.rawText)
+        }
+        return processed.text
     }
 
     func cancel() {
@@ -208,12 +226,94 @@ enum EstateParakeetVoice {
         return r
     }
 
-    /// Quietly warms the selected Parakeet model in memory at launch if already downloaded.
+    /// Quietly warms the selected Parakeet model, shared vocabulary, and Layer 2 CTC booster at launch.
     static func prewarmIfCached() {
+        Task(priority: .utility) {
+            _ = await SpeechVocabularyStore.syncFromEstate()
+            await SharedVocabularyBooster.shared.warmUpIfEnabled()
+        }
         let choice = EstateParakeetModel.current
         guard EstateParakeetEngine.isModelCached(choice) else { return }
         Task(priority: .utility) {
             try? await EstateParakeetEngine.shared.ensureLoaded(choice)
         }
+    }
+}
+
+/// Shared UI tracker for Heeler composer ✨ Polish gesture, Undo, and Fluid-Voice-style edit learning.
+@MainActor
+@Observable
+final class EstateDictationTracker {
+    static let shared = EstateDictationTracker()
+
+    var lastDictatedText: String? = nil
+    var lastRawText: String? = nil
+    var polishUndoText: String? = nil
+    var isPolishing: Bool = false
+    var pendingSuggestions: [SpeechCorrectionSuggestion] = []
+    var statusNotice: String? = nil
+
+    func recordDictation(text: String, rawText: String) {
+        if let existing = lastDictatedText, !existing.isEmpty {
+            lastDictatedText = "\(existing) \(text)"
+        } else {
+            lastDictatedText = text
+        }
+        if let existingRaw = lastRawText, !existingRaw.isEmpty {
+            lastRawText = "\(existingRaw) \(rawText)"
+        } else {
+            lastRawText = rawText
+        }
+        polishUndoText = nil
+        statusNotice = nil
+    }
+
+    func handleDraftSent(_ submitted: String) {
+        let clean = submitted.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let dictated = lastDictatedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !dictated.isEmpty,
+           !clean.isEmpty,
+           dictated != clean {
+            let existing = SpeechVocabularyStore.loadCached().replacements
+            let learned = TranscriptEditLearner.suggestCorrections(raw: dictated, edited: clean, existingRules: existing)
+            if !learned.isEmpty {
+                mergeSuggestions(learned)
+            }
+        }
+        lastDictatedText = nil
+        lastRawText = nil
+        polishUndoText = nil
+    }
+
+    func clearDraftTracking() {
+        lastDictatedText = nil
+        lastRawText = nil
+        polishUndoText = nil
+    }
+
+    func mergeSuggestions(_ items: [SpeechCorrectionSuggestion]) {
+        var seen = Set(pendingSuggestions.map { $0.from.lowercased() })
+        for item in items where seen.insert(item.from.lowercased()).inserted {
+            pendingSuggestions.append(item)
+        }
+        if pendingSuggestions.count > 4 {
+            pendingSuggestions = Array(pendingSuggestions.prefix(4))
+        }
+    }
+
+    func remember(_ suggestion: SpeechCorrectionSuggestion) {
+        pendingSuggestions.removeAll { $0.id == suggestion.id }
+        Task {
+            _ = await SpeechVocabularyStore.learnCorrections([suggestion])
+            self.statusNotice = "Remembered \(suggestion.from) → \(suggestion.to)"
+            try? await Task.sleep(for: .seconds(3))
+            if self.statusNotice == "Remembered \(suggestion.from) → \(suggestion.to)" {
+                self.statusNotice = nil
+            }
+        }
+    }
+
+    func dismissSuggestions() {
+        pendingSuggestions = []
     }
 }

@@ -11,6 +11,11 @@ struct VoiceInputOnDeviceSection: View {
     @State private var downloadProgress: Double?
     @State private var downloadTask: Task<Void, Never>?
     @State private var downloadError: String?
+    @State private var ctcBoostEnabled: Bool = SpeechVocabularyStore.isCTCBoostEnabled
+    @State private var autoPolishEnabled: Bool = SpeechVocabularyStore.isAutoPolishEnabled
+    @State private var ruleCount: Int = SpeechVocabularyStore.loadCached().replacements.count
+    @State private var termCount: Int = SpeechVocabularyStore.loadCached().terms.count
+    @State private var isSyncingVocab: Bool = false
 
     var body: some View {
         Section {
@@ -40,9 +45,52 @@ struct VoiceInputOnDeviceSection: View {
         } footer: {
             Text("Runs NVIDIA Parakeet locally on the Apple Neural Engine. Audio never leaves this device.")
         }
+        Section {
+            Toggle("Acoustic vocabulary boost (CTC)", isOn: $ctcBoostEnabled)
+                .onChange(of: ctcBoostEnabled) { _, next in
+                    SpeechVocabularyStore.isCTCBoostEnabled = next
+                    if next {
+                        Task { await SharedVocabularyBooster.shared.warmUpIfEnabled() }
+                    }
+                }
+            Toggle("Auto-polish dictation (Haiku)", isOn: $autoPolishEnabled)
+                .onChange(of: autoPolishEnabled) { _, next in
+                    SpeechVocabularyStore.isAutoPolishEnabled = next
+                }
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(ruleCount) rules · \(termCount) boosted terms")
+                        .font(.subheadline)
+                    Text("Shared with Knowledge Estate & Speech Estate")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(isSyncingVocab ? "Syncing…" : "Sync") {
+                    isSyncingVocab = true
+                    Task {
+                        let snap = await SpeechVocabularyStore.syncFromEstate(force: true)
+                        ruleCount = snap.replacements.count
+                        termCount = snap.terms.count + snap.estateTerms.count
+                        isSyncingVocab = false
+                        await SharedVocabularyBooster.shared.warmUpIfEnabled()
+                    }
+                }
+                .disabled(isSyncingVocab)
+            }
+        } header: {
+            Text("Estate Speech Correction")
+        } footer: {
+            Text("Leave Auto-polish off to use the on-demand ✨ button beside the mic when a transcript needs cleanup.")
+        }
         .onAppear {
             selectedModel = .current
             isInstalled = EstateParakeetEngine.isModelCached(selectedModel)
+            ctcBoostEnabled = SpeechVocabularyStore.isCTCBoostEnabled
+            autoPolishEnabled = SpeechVocabularyStore.isAutoPolishEnabled
+            let snap = SpeechVocabularyStore.loadCached()
+            ruleCount = snap.replacements.count
+            termCount = snap.terms.count + snap.estateTerms.count
         }
         .onDisappear {
             downloadTask?.cancel()

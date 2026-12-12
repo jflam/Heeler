@@ -4,6 +4,7 @@ import HeelerExtensionCore
 import HeelerCore
 import HeelerChatCore
 import HeelerDomain
+import ParakeetASR
 
 extension AgentComposerKeyboardPresentation {
     @MainActor static var toolsDockReleasesFocus: Bool {
@@ -457,6 +458,15 @@ struct AgentComposerView: View {
                 leftRunningRow(leftRunning)
                     .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
+            if !EstateDictationTracker.shared.pendingSuggestions.isEmpty {
+                speechLearnRow
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
+            } else if let statusNotice = EstateDictationTracker.shared.statusNotice {
+                Text(statusNotice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
             if !isCollapsed {
                 actionRow
                     .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
@@ -707,6 +717,7 @@ struct AgentComposerView: View {
                         voiceBar
                     }
                 }
+            polishButton
             voiceButton
             primaryButton
                 .modifier(ComposerVoiceCover(isCovered: isVoiceBarShown))
@@ -851,7 +862,99 @@ struct AgentComposerView: View {
 
     private func sendDraft() {
         guard offersSend else { return }
+        EstateDictationTracker.shared.handleDraftSent(store.draft)
         Task { await deliverDraft { await store.send(policy: activeSendPolicy) } }
+    }
+
+    private var showsPolishButton: Bool {
+        let tracker = EstateDictationTracker.shared
+        let trimmed = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isVoiceBarShown, !store.isCommandMode else { return false }
+        return tracker.polishUndoText != nil || (tracker.lastDictatedText != nil && !trimmed.isEmpty) || trimmed.count >= 20
+    }
+
+    @ViewBuilder
+    private var polishButton: some View {
+        let tracker = EstateDictationTracker.shared
+        if showsPolishButton {
+            Button {
+                if let undo = tracker.polishUndoText {
+                    store.applyEditorDraft(undo, selection: NSRange(location: (undo as NSString).length, length: 0))
+                    tracker.polishUndoText = nil
+                    return
+                }
+                let text = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty, !tracker.isPolishing else { return }
+                tracker.isPolishing = true
+                let raw = tracker.lastRawText ?? tracker.lastDictatedText
+                Task {
+                    defer { tracker.isPolishing = false }
+                    do {
+                        let res = try await SpeechVocabularyStore.polish(text: text, rawText: raw)
+                        if res.changed, !res.polished.isEmpty {
+                            tracker.polishUndoText = text
+                            store.applyEditorDraft(res.polished, selection: NSRange(location: (res.polished as NSString).length, length: 0))
+                            if !res.suggestions.isEmpty {
+                                tracker.mergeSuggestions(res.suggestions)
+                            }
+                        } else {
+                            tracker.statusNotice = "Transcript looks clean"
+                        }
+                    } catch {
+                        tracker.statusNotice = "Polish failed: \(error.localizedDescription)"
+                    }
+                }
+            } label: {
+                if tracker.isPolishing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if tracker.polishUndoText != nil {
+                    Label("Undo", systemImage: "arrow.uturn.backward")
+                        .font(.caption.weight(.semibold))
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(tracker.polishUndoText != nil ? .accentColor : secondaryActionTint)
+            .frame(minHeight: 36)
+            .disabled(tracker.isPolishing)
+            .accessibilityLabel(tracker.polishUndoText != nil ? "Undo dictation polish" : "Polish dictation")
+        }
+    }
+
+    private var speechLearnRow: some View {
+        let tracker = EstateDictationTracker.shared
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("Remember:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(tracker.pendingSuggestions) { suggestion in
+                    Button {
+                        tracker.remember(suggestion)
+                    } label: {
+                        Text("\(suggestion.from) → \(suggestion.to) +")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                }
+                Button {
+                    tracker.dismissSuggestions()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 2)
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     /// Send, or Stop while the Agent works and the draft is blank.

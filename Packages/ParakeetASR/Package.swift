@@ -26,5 +26,9 @@ let package = Package(
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),
+        .testTarget(
+            name: "ParakeetASRTests",
+            dependencies: ["ParakeetASR"]
+        ),
     ]
 )
